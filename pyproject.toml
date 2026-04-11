@@ -1,0 +1,16 @@
+[tool.poetry]
+name = "servicenow-team-sync"
+version = "0.1.0"
+description = "Sync ServiceNow users and team memberships to Port"
+authors = ["Port <support@getport.io>"]
+readme = "README.md"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.12"
+httpx = "^0.27.0"
+loguru = "^0.7.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
