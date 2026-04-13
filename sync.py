@@ -116,6 +116,14 @@ async def _build_membership_lookup(snow: ServiceNowClient) -> dict[str, list[dic
     return lookup
 
 
+def _enrich_users(users: list[dict], memberships_by_user: dict[str, list[dict]]) -> None:
+    """Attach __teams to each user record in place."""
+    for user in users:
+        sys_id = user["sys_id"]
+        user_id = sys_id["value"] if isinstance(sys_id, dict) else sys_id
+        user["__teams"] = memberships_by_user.get(user_id, [])
+
+
 async def sync(
         servicenow_url: str,
         servicenow_username: str,
@@ -143,11 +151,7 @@ async def sync(
                 "sysparm_exclude_reference_link": "false",
             },
         ):
-            for user in page:
-                sys_id = user["sys_id"]
-                user_id = sys_id["value"] if isinstance(sys_id, dict) else sys_id
-                user["__teams"] = memberships_by_user.get(user_id, [])
-
+            _enrich_users(page, memberships_by_user)
             ok, fail = await _send_records(webhook_client, webhook_url, page)
             total_ok += ok
             total_fail += fail
