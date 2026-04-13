@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 
 import httpx
 from loguru import logger
 
 PAGE_SIZE = 100
 MAX_RETRIES = 3
-RETRY_BACKOFF_BASE = 2.0
+RETRY_BACKOFF_BASE = 5.0
+MAX_RECORDS = 500_000
 
 
 class ServiceNowClient:
@@ -30,12 +32,16 @@ class ServiceNowClient:
     async def _get_with_retry(
         self, url: str, params: dict | None = None
     ) -> httpx.Response:
-        """GET with retry on transient failures (429, 5xx)."""
+        """GET with retry on transient failures (429, 5xx).
+
+        Respects the Retry-After header when present.
+        """
         for attempt in range(MAX_RETRIES):
             response = await self.client.get(url, params=params)
 
             if response.status_code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES - 1:
-                delay = RETRY_BACKOFF_BASE ** attempt
+                retry_after = response.headers.get("Retry-After")
+                delay = float(retry_after) if retry_after else RETRY_BACKOFF_BASE ** (attempt + 1)
                 logger.warning(
                     f"Got {response.status_code}, retrying in {delay}s "
                     f"(attempt {attempt + 1}/{MAX_RETRIES})"
@@ -65,27 +71,37 @@ class ServiceNowClient:
 
     async def get_paginated(
         self, table: str, params: dict | None = None
-    ) -> list[dict]:
-        all_records: list[dict] = []
+    ) -> AsyncIterator[list[dict]]:
+        """Yield pages of records from a ServiceNow table.
+
+        Raises RuntimeError if total records exceed MAX_RECORDS.
+        """
         request_params: dict | None = {
             "sysparm_limit": PAGE_SIZE,
             **(params or {}),
         }
         url: str | None = f"{self.table_url}/{table}"
+        total = 0
 
         while url:
             response = await self._get_with_retry(url, params=request_params)
             response.raise_for_status()
             records = response.json()["result"]
-            all_records.extend(records)
+            total += len(records)
+
+            if total > MAX_RECORDS:
+                raise RuntimeError(
+                    f"Record count for {table} exceeded safety limit of {MAX_RECORDS:,}. "
+                    "Aborting to prevent unbounded memory usage."
+                )
+
             logger.info(
-                f"Fetched {len(records)} records from {table} "
-                f"(total: {len(all_records)})"
+                f"Fetched {len(records)} records from {table} (total: {total})"
             )
+            yield records
+
             url = self._extract_next_link(response.headers.get("Link", ""))
             request_params = None
-
-        return all_records
 
     @staticmethod
     def _extract_next_link(link_header: str) -> str | None:

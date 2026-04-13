@@ -7,9 +7,10 @@ from loguru import logger
 
 from clients import ServiceNowClient
 
-BATCH_SIZE = 100
 MAX_RETRIES = 3
-RETRY_BACKOFF_BASE = 2.0
+RETRY_BACKOFF_BASE = 5.0
+CONCURRENT_REQUESTS = 15
+WEBHOOK_BATCH_SIZE = 50
 
 
 async def _post_to_webhook(
@@ -17,12 +18,18 @@ async def _post_to_webhook(
         webhook_url: str,
         payload: dict,
 ) -> bool:
-    """POST a single record to Port's webhook ingest URL with retry."""
+    """POST a single record to Port's webhook ingest URL with retry.
+
+    Respects the Retry-After header when present. On the final attempt,
+    transient errors (429/5xx) fall through to the >= 400 check and are
+    logged as warnings rather than retried.
+    """
     for attempt in range(MAX_RETRIES):
         response = await client.post(webhook_url, json=payload)
 
         if response.status_code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES - 1:
-            delay = RETRY_BACKOFF_BASE ** attempt
+            retry_after = response.headers.get("Retry-After")
+            delay = float(retry_after) if retry_after else RETRY_BACKOFF_BASE ** (attempt + 1)
             logger.warning(
                 f"Webhook returned {response.status_code}, retrying in {delay}s "
                 f"(attempt {attempt + 1}/{MAX_RETRIES})"
@@ -44,20 +51,69 @@ async def _send_batch(
         client: httpx.AsyncClient,
         webhook_url: str,
         records: list[dict],
-        record_type: str,
 ) -> tuple[int, int]:
-    """Send a list of records to the webhook. Returns (succeeded, failed)."""
-    semaphore = asyncio.Semaphore(15)
+    """Send a batch of records concurrently. Returns (succeeded, failed)."""
+    semaphore = asyncio.Semaphore(CONCURRENT_REQUESTS)
 
     async def _send(record: dict) -> bool:
         async with semaphore:
-            payload = {"type": record_type, "operation": "upsert", "data": record}
-            return await _post_to_webhook(client, webhook_url, payload)
+            return await _post_to_webhook(client, webhook_url, record)
 
-    results = list(await asyncio.gather(*[_send(r) for r in records]))
+    results = await asyncio.gather(*[_send(r) for r in records])
     succeeded = sum(results)
     failed = len(results) - succeeded
     return succeeded, failed
+
+
+async def _send_records(
+        client: httpx.AsyncClient,
+        webhook_url: str,
+        records: list[dict],
+) -> tuple[int, int]:
+    """Send records to webhook in batches. Returns total (succeeded, failed)."""
+    total_ok = 0
+    total_fail = 0
+
+    for i in range(0, len(records), WEBHOOK_BATCH_SIZE):
+        batch = records[i:i + WEBHOOK_BATCH_SIZE]
+        ok, fail = await _send_batch(client, webhook_url, batch)
+        total_ok += ok
+        total_fail += fail
+        logger.info(
+            f"Batch {i // WEBHOOK_BATCH_SIZE + 1}: "
+            f"{ok} succeeded, {fail} failed "
+            f"({total_ok + total_fail}/{len(records)} total)"
+        )
+
+    return total_ok, total_fail
+
+
+async def _build_membership_lookup(snow: ServiceNowClient) -> dict[str, list[dict]]:
+    """Fetch sys_user_grmember and build user_sys_id -> [group objects] lookup."""
+    logger.info("Fetching memberships from sys_user_grmember")
+
+    lookup: dict[str, list[dict]] = {}
+    total = 0
+    async for page in snow.get_paginated(
+        "sys_user_grmember",
+        params={
+            "sysparm_display_value": "all",
+            "sysparm_fields": "user,group",
+        },
+    ):
+        total += len(page)
+        for m in page:
+            user_field = m.get("user")
+            group_field = m.get("group")
+            if not user_field or not group_field:
+                continue
+            user_id = user_field.get("value", "")
+            if not user_id:
+                continue
+            lookup.setdefault(user_id, []).append(group_field)
+
+    logger.info(f"Fetched {total} memberships, {len(lookup)} users have groups")
+    return lookup
 
 
 async def sync(
@@ -66,7 +122,7 @@ async def sync(
         servicenow_password: str,
         webhook_url: str,
 ) -> int:
-    """Fetch ServiceNow data, enrich users with teams, and send to Port webhook."""
+    """Fetch ServiceNow users, enrich with team memberships, send to Port webhook."""
     async with (
         ServiceNowClient(servicenow_url, servicenow_username, servicenow_password) as snow,
         httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as webhook_client,
@@ -74,70 +130,33 @@ async def sync(
         logger.info("Running sanity check against ServiceNow instance")
         await snow.sanity_check()
 
-        # Step 1: Fetch groups and send as raw group records
-        logger.info("Fetching groups from sys_user_group")
-        groups = await snow.get_paginated(
-            "sys_user_group",
-            params={
-                "sysparm_display_value": "true",
-                "sysparm_exclude_reference_link": "false",
-            },
-        )
-        logger.info(f"Fetched {len(groups)} groups")
+        memberships_by_user = await _build_membership_lookup(snow)
 
-        g_ok, g_fail = await _send_batch(webhook_client, webhook_url, groups, "group")
-        logger.info(f"Groups sent: {g_ok} succeeded, {g_fail} failed")
+        logger.info("Fetching and sending users from sys_user")
+        total_ok = 0
+        total_fail = 0
 
-        # Step 2: Fetch memberships and build lookup
-        logger.info("Fetching memberships from sys_user_grmember")
-        memberships = await snow.get_paginated(
-            "sys_user_grmember",
-            params={
-                "sysparm_display_value": "all",
-                "sysparm_fields": "user,group",
-            },
-        )
-        logger.info(f"Fetched {len(memberships)} membership records")
-
-        memberships_by_user: dict[str, list[dict]] = {}
-        for m in memberships:
-            user_field = m.get("user")
-            group_field = m.get("group")
-            if not user_field or not group_field:
-                continue
-            user_id = user_field.get("value", "")
-            if not user_id:
-                continue
-            memberships_by_user.setdefault(user_id, []).append(group_field)
-
-        logger.info(f"Built membership lookup: {len(memberships_by_user)} users have groups")
-
-        # Step 3: Fetch users, enrich with __teams, send raw
-        logger.info("Fetching users from sys_user")
-        users = await snow.get_paginated(
+        async for page in snow.get_paginated(
             "sys_user",
             params={
                 "sysparm_display_value": "all",
                 "sysparm_exclude_reference_link": "false",
             },
-        )
-        logger.info(f"Fetched {len(users)} users")
+        ):
+            for user in page:
+                sys_id = user["sys_id"]
+                user_id = sys_id["value"] if isinstance(sys_id, dict) else sys_id
+                user["__teams"] = memberships_by_user.get(user_id, [])
 
-        for user in users:
-            sys_id = user["sys_id"]
-            user_id = sys_id["value"] if isinstance(sys_id, dict) else sys_id
-            user["__teams"] = memberships_by_user.get(user_id, [])
+            ok, fail = await _send_records(webhook_client, webhook_url, page)
+            total_ok += ok
+            total_fail += fail
 
-        u_ok, u_fail = await _send_batch(webhook_client, webhook_url, users, "user")
-        logger.info(f"Users sent: {u_ok} succeeded, {u_fail} failed")
+        logger.info(f"Users sent: {total_ok} succeeded, {total_fail} failed")
 
-        total_failures = g_fail + u_fail
-        if total_failures:
-            logger.warning(f"Sync completed with {total_failures} failures")
+        if total_fail:
+            logger.warning(f"Sync completed with {total_fail} failures")
         else:
             logger.info("Sync complete - all records sent successfully")
 
-        return total_failures
-
-
-
+        return total_fail

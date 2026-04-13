@@ -12,9 +12,9 @@ Sync ServiceNow users and their group memberships to [Port](https://getport.io) 
 This solution:
 - Is written in Python using httpx for async HTTP.
 - Runs as a GitHub workflow at configurable periodic intervals.
-- Fetches groups, memberships, and users from ServiceNow's Table API.
+- Fetches memberships and users from ServiceNow's Table API.
 - Enriches each user with a `__teams` array built from `sys_user_grmember`.
-- Sends raw data to a Port webhook for flexible JQ-based entity mapping.
+- Sends the raw enriched user data to a Port webhook for flexible JQ-based entity mapping.
 - Can be deployed via:
   - GitHub Actions for automated periodic sync.
   - Local installation for development and testing.
@@ -92,7 +92,7 @@ Create the following blueprint in Port before syncing:
 
 </details>
 
-The `servicenowUser` blueprint has `ownership.type: Direct`, which enables the `team` meta-property on its entities. `_team` entities are created automatically from group records via the webhook mapping - no separate blueprint setup needed.
+The `servicenowUser` blueprint has `ownership.type: Direct`, which enables the `team` meta-property on its entities.
 
 #### 3. Create the webhook
 
@@ -106,153 +106,71 @@ The `servicenowUser` blueprint has `ownership.type: Direct`, which enables the `
 
 In the webhook's **Test Event** section, paste the following sample payload. This represents an enriched user record as sent by the script:
 
-<details>
-<summary><b>Sample user payload</b></summary>
-
 ```json
 {
   "headers": {},
   "body": {
-    "type": "user",
-    "operation": "upsert",
-    "data": {
-      "sys_id": {"value": "5137153cc611227c000bbd1bd8cd2005", "display_value": "5137153cc611227c000bbd1bd8cd2005"},
-      "name": {"value": "Fred Luddy", "display_value": "Fred Luddy"},
-      "email": {"value": "fred.luddy@example.com", "display_value": "fred.luddy@example.com"},
-      "user_name": {"value": "fred.luddy", "display_value": "fred.luddy"},
-      "first_name": {"value": "Fred", "display_value": "Fred"},
-      "last_name": {"value": "Luddy", "display_value": "Luddy"},
-      "title": {"value": "Programmer", "display_value": "Programmer"},
-      "department": {"value": "221f3db5c6112284009f4becd3039cc9", "display_value": "Development"},
-      "active": {"value": "true", "display_value": "true"},
-      "__teams": [
-        {"value": "a715cd759f2002002920bde8132e7018", "display_value": "Network"},
-        {"value": "287ebd7da9fe198100f92cc8d1d2154e", "display_value": "Hardware"}
-      ]
-    }
+    "sys_id": {"value": "5137153cc611227c000bbd1bd8cd2005", "display_value": "5137153cc611227c000bbd1bd8cd2005"},
+    "name": {"value": "Fred Luddy", "display_value": "Fred Luddy"},
+    "email": {"value": "fred.luddy@example.com", "display_value": "fred.luddy@example.com"},
+    "user_name": {"value": "fred.luddy", "display_value": "fred.luddy"},
+    "first_name": {"value": "Fred", "display_value": "Fred"},
+    "last_name": {"value": "Luddy", "display_value": "Luddy"},
+    "title": {"value": "Programmer", "display_value": "Programmer"},
+    "department": {"value": "221f3db5c6112284009f4becd3039cc9", "display_value": "Development"},
+    "active": {"value": "true", "display_value": "true"},
+    "__teams": [
+      {"value": "a715cd759f2002002920bde8132e7018", "display_value": "Network"},
+      {"value": "287ebd7da9fe198100f92cc8d1d2154e", "display_value": "Hardware"}
+    ]
   },
   "queryParams": {}
 }
 ```
-
-</details>
-
-<details>
-<summary><b>Sample group payload</b></summary>
-
-```json
-{
-  "headers": {},
-  "body": {
-    "type": "group",
-    "operation": "upsert",
-    "data": {
-      "sys_id": "a715cd759f2002002920bde8132e7018",
-      "name": "Network",
-      "description": "Network team",
-      "active": "true",
-      "sys_created_on": "2019-04-05 14:09:12",
-      "sys_created_by": "admin"
-    }
-  },
-  "queryParams": {}
-}
-```
-
-</details>
 
 #### 5. Configure the mapping
 
-In the webhook's **Mapping** tab, add the following configuration. This tells Port how to transform the raw ServiceNow records into entities.
+In the webhook's **Mapping** tab, add the following configuration. This tells Port how to transform the raw ServiceNow user records into entities.
 
-The script sends two types of payloads:
-
-- `{"type": "group", "operation": "upsert", "data": { ... }}` - raw `sys_user_group` records
-- `{"type": "user", "operation": "upsert", "data": { ... }}` - raw `sys_user` records enriched with `__teams`
-
-<details>
-<summary><b>_team mapping (from groups)</b></summary>
-
-```json
-{
-  "blueprint": "_team",
-  "filter": ".body.type == \"group\" and .body.operation == \"upsert\"",
-  "entity": {
-    "identifier": ".body.data.name | if type == \"object\" then .display_value else . end | gsub(\" \"; \"_\")",
-    "title": ".body.data.name | if type == \"object\" then .display_value else . end"
-  }
-}
-```
-
-</details>
-
-<details>
-<summary><b>servicenowUser mapping (from users)</b></summary>
-
-```json
-{
-  "blueprint": "servicenowUser",
-  "filter": ".body.type == \"user\" and .body.operation == \"upsert\"",
-  "entity": {
-    "identifier": ".body.data.sys_id.value",
-    "title": ".body.data.name.display_value",
-    "team": "[.body.data.__teams[].display_value | gsub(\" \"; \"_\")]",
-    "properties": {
-      "email": ".body.data.email.display_value",
-      "userName": ".body.data.user_name.display_value",
-      "firstName": ".body.data.first_name.display_value",
-      "lastName": ".body.data.last_name.display_value",
-      "title": ".body.data.title.display_value",
-      "department": ".body.data.department.display_value",
-      "active": ".body.data.active.value | if . == \"true\" then true else false end"
-    }
-  }
-}
-```
-
-</details>
-
-The full mapping array to paste into Port:
+The script sends the raw `sys_user` record with an added `__teams` array containing the user's group memberships. Each field is a `{"value": ..., "display_value": ...}` object (because the script fetches with `sysparm_display_value=all`).
 
 ```json
 [
   {
     "blueprint": "_team",
-    "filter": ".body.type == \"group\" and .body.operation == \"upsert\"",
     "entity": {
-      "identifier": ".body.data.name | if type == \"object\" then .display_value else . end | gsub(\" \"; \"_\")",
-      "title": ".body.data.name | if type == \"object\" then .display_value else . end"
+      "identifier": ".body.__teams[].display_value | gsub(\" \"; \"_\")",
+      "title": ".body.__teams[].display_value"
     }
   },
   {
     "blueprint": "servicenowUser",
-    "filter": ".body.type == \"user\" and .body.operation == \"upsert\"",
     "entity": {
-      "identifier": ".body.data.sys_id.value",
-      "title": ".body.data.name.display_value",
-      "team": "[.body.data.__teams[].display_value | gsub(\" \"; \"_\")]",
+      "identifier": ".body.sys_id.value",
+      "title": ".body.name.display_value",
+      "team": "[.body.__teams[].display_value | gsub(\" \"; \"_\")]",
       "properties": {
-        "email": ".body.data.email.display_value",
-        "userName": ".body.data.user_name.display_value",
-        "firstName": ".body.data.first_name.display_value",
-        "lastName": ".body.data.last_name.display_value",
-        "title": ".body.data.title.display_value",
-        "department": ".body.data.department.display_value",
-        "active": ".body.data.active.value | if . == \"true\" then true else false end"
+        "email": ".body.email.display_value",
+        "userName": ".body.user_name.display_value",
+        "firstName": ".body.first_name.display_value",
+        "lastName": ".body.last_name.display_value",
+        "title": ".body.title.display_value",
+        "department": ".body.department.display_value",
+        "active": ".body.active.value | if . == \"true\" then true else false end"
       }
     }
   }
 ]
 ```
 
-**Important:** The `_team` identifier must match the values produced by the `team` field on the user mapping. Both use `gsub(" "; "_")` to replace spaces with underscores for consistency.
+**Note:** The `_team` mapping creates team entities from each user's `__teams` array. Port deduplicates teams automatically - if multiple users share the same team, it is only created once. The `_team` identifier uses `gsub(" "; "_")` to replace spaces with underscores, matching the `team` field on the user mapping.
 
 #### 6. Test the mapping
 
 Click **Test Mapping** in Port to verify the configuration. You should see:
 
-- With the user test event: a `servicenowUser` entity for "Fred Luddy" with `team: ["Network", "Hardware"]` and `filter: true`. The `_team` entry will show `filter: false` (expected - it only matches group payloads).
-- With the group test event: a `_team` entity for "Network" with `filter: true`. The `servicenowUser` entry will show `filter: false`.
+- A `_team` entity for each group in `__teams` (e.g., "Network" and "Hardware")
+- A `servicenowUser` entity for "Fred Luddy" with `team: ["Network", "Hardware"]`
 
 ## Installation
 
@@ -312,19 +230,17 @@ Click **Test Mapping** in Port to verify the configuration. You should see:
 The integration follows these steps:
 
 1. **Sanity check** - verifies connectivity to the ServiceNow instance.
-2. **Team sync** - fetches all `sys_user_group` records and sends each as `{"type": "group", "operation": "upsert", "data": <raw record>}` to the webhook. Port's mapping creates `_team` entities from the payload.
-3. **Membership fetch** - paginates through `sys_user_grmember` to build an in-memory lookup of `user_sys_id -> [group objects]`.
-4. **User sync** - fetches all `sys_user` records, attaches `__teams` from the membership lookup, and sends each as `{"type": "user", "operation": "upsert", "data": <enriched record>}` to the webhook. Port's mapping creates `servicenowUser` entities with the `team` field populated.
+2. **Membership fetch** - paginates through `sys_user_grmember` to build an in-memory lookup of `user_sys_id -> [group objects]`.
+3. **User sync** - fetches all `sys_user` records, attaches `__teams` from the membership lookup, and sends each enriched record to the webhook. Port's mapping creates `_team` and `servicenowUser` entities from the same payload.
 
 ### Data flow
 
 ```
-ServiceNow                          Script                           Port
------------                          ------                           ----
-sys_user_group  ------>  POST {"type":"group", ...}    ------>  _team entities
-sys_user_grmember  --->  membership lookup (in-memory)
-sys_user  ------------>  enrich with __teams           ------>  servicenowUser (with team)
-                         POST {"type":"user", ...}
+ServiceNow                        Script                              Port
+-----------                        ------                              ----
+sys_user_grmember  ------>  membership lookup (in-memory)
+sys_user  ------------------->  enrich with __teams  ------>  _team entities (from __teams)
+                                POST raw user data            servicenowUser (with team)
 ```
 
 ### Customizing the mapping
@@ -338,7 +254,7 @@ The mapping configuration above is a starting point. You can customize it in Por
 
 ### Available fields
 
-User records (`type: "user"`) include all fields from `sys_user` with `sysparm_display_value=all`, so each field is a `{"value": ..., "display_value": ...}` object. Key fields:
+The script sends the full raw `sys_user` record with `sysparm_display_value=all`, so each field is a `{"value": ..., "display_value": ...}` object. Key fields:
 
 | Field | Description |
 |---|---|
@@ -361,15 +277,13 @@ User records (`type: "user"`) include all fields from `sys_user` with `sysparm_d
 | `sys_created_on` | Record creation date |
 | `__teams` | Array of group objects (added by enrichment) |
 
-Group records (`type: "group"`) include all fields from `sys_user_group` with `sysparm_display_value=true`, as plain string values.
-
 ## Troubleshooting
 
 **Instance hibernating**
 - ServiceNow dev instances hibernate after inactivity. The script detects this and shows a clear error. Wake the instance at [developer.servicenow.com](https://developer.servicenow.com).
 
 **Some teams not created**
-- Group names with special characters (`>`, `$`, etc.) are stripped by the `gsub` in the JQ mapping. Check the mapping configuration if some teams are missing.
+- Group names with special characters (`>`, `$`, etc.) may cause issues with Port identifiers. Adjust the `gsub` in the mapping to strip additional characters if needed.
 
 **Users without teams**
 - Users with no `sys_user_grmember` records get `__teams: []`. The mapping produces an empty `team` array, which is valid.
