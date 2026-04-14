@@ -1,5 +1,5 @@
 """
-Stress test for the ServiceNow team sync webhook pipeline.
+Stress test for the ServiceNow user group sync webhook pipeline.
 
 Generates fake ServiceNow user records and sends them through the same
 webhook sending logic to measure throughput, memory, and rate limit handling.
@@ -230,7 +230,7 @@ async def run_stress_test(args: argparse.Namespace) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Stress test for ServiceNow team sync")
+    parser = argparse.ArgumentParser(description="Stress test for ServiceNow user group sync")
     parser.add_argument("--users", type=int, default=10000, help="Number of fake users (default: 10000)")
     parser.add_argument("--groups-per-user", type=int, default=3, help="Avg groups per user (default: 3)")
     parser.add_argument("--webhook-url", help="Real webhook URL to test against")

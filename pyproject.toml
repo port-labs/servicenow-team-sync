@@ -1,7 +1,7 @@
 [tool.poetry]
-name = "servicenow-team-sync"
+name = "servicenow-user-group-sync"
 version = "0.1.0"
-description = "Sync ServiceNow users and team memberships to Port"
+description = "Sync ServiceNow users enriched with group memberships to Port"
 authors = ["Port <support@getport.io>"]
 readme = "README.md"
 package-mode = false
