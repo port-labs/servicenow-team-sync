@@ -49,7 +49,7 @@ class PortWebhookClient:
                 return False
             return True
 
-        return False
+        assert False, "unreachable: MAX_RETRIES must be >= 1"
 
     async def send_records(self, records: list[dict]) -> tuple[int, int]:
         """Send records to webhook concurrently. Returns (succeeded, failed)."""

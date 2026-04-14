@@ -34,7 +34,7 @@ class ServiceNowClient:
         await self.close()
 
     async def _get_with_retry(
-        self, url: str, params: dict | None = None
+            self, url: str, params: dict | None = None
     ) -> httpx.Response:
         """GET with retry on transient failures.
 
@@ -42,22 +42,21 @@ class ServiceNowClient:
         transient errors are not retried - the response is returned as-is
         for the caller to handle via raise_for_status().
         """
-        last_response = None
         for attempt in range(MAX_RETRIES):
-            last_response = await self.client.get(url, params=params)
+            response = await self.client.get(url, params=params)
 
-            if last_response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES - 1:
-                delay = get_retry_delay(attempt, last_response.headers.get("Retry-After"))
+            if response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES - 1:
+                delay = get_retry_delay(attempt, response.headers.get("Retry-After"))
                 logger.warning(
-                    f"Got {last_response.status_code}, retrying in {delay}s "
+                    f"Got {response.status_code}, retrying in {delay}s "
                     f"(attempt {attempt + 1}/{MAX_RETRIES})"
                 )
                 await asyncio.sleep(delay)
                 continue
 
-            return last_response
+            return response
 
-        return last_response
+        assert False, "unreachable: MAX_RETRIES must be >= 1"
 
     async def sanity_check(self) -> None:
         response = await self._get_with_retry(
@@ -81,7 +80,7 @@ class ServiceNowClient:
         )
 
     async def get_paginated(
-        self, table: str, params: dict | None = None
+            self, table: str, params: dict | None = None
     ) -> AsyncIterator[list[dict]]:
         """Yield pages of records from a ServiceNow table.
 

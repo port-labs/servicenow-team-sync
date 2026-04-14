@@ -23,9 +23,7 @@ import string
 import sys
 import time
 import tracemalloc
-from contextlib import asynccontextmanager
 from http.server import HTTPServer, BaseHTTPRequestHandler
-import json
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -192,8 +190,20 @@ async def run_stress_test(args: argparse.Namespace) -> None:
     logger.info(f"Sending {len(users)} records to {webhook_url}...")
     t0 = time.monotonic()
 
+    PAGE_SIZE = 100
+    total_ok = 0
+    total_fail = 0
     async with PortWebhookClient(webhook_url) as port:
-        ok, fail = await port.send_records(users)
+        for i in range(0, len(users), PAGE_SIZE):
+            page = users[i:i + PAGE_SIZE]
+            ok, fail = await port.send_records(page)
+            total_ok += ok
+            total_fail += fail
+            logger.info(
+                f"Page {i // PAGE_SIZE + 1}: {ok} ok, {fail} failed "
+                f"({total_ok + total_fail}/{len(users)} total)"
+            )
+    ok, fail = total_ok, total_fail
 
     send_time = time.monotonic() - t0
     rps = len(users) / send_time if send_time > 0 else 0
