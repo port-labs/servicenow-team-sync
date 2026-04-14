@@ -1,11 +1,11 @@
-# ServiceNow Team Sync
+# ServiceNow User Group Sync
 
-Sync ServiceNow users and their group memberships to [Port](https://getport.io) via webhook ingestion.
+Sync ServiceNow users enriched with their group memberships to [Port](https://getport.io) via webhook ingestion.
 
 - **No infrastructure required** - runs directly via GitHub Actions or locally
-- **Team enrichment** - automatically maps ServiceNow group memberships to Port teams
-- **Full control** - customize which fields to include via Port's JQ mapping
-- **Zero setup complexity** - ideal for organizations wanting ServiceNow user-team data without complex infrastructure
+- **Group enrichment** - attaches each user's `sys_user_grmember` records as a `__groups` array
+- **Full control** - customize how to map groups (teams, relations, properties) via Port's JQ mapping
+- **Zero setup complexity** - ideal for organizations wanting ServiceNow user-group data without complex infrastructure
 
 ## Overview
 
@@ -13,7 +13,7 @@ This solution:
 - Is written in Python using httpx for async HTTP.
 - Runs as a GitHub workflow at configurable periodic intervals.
 - Fetches memberships and users from ServiceNow's Table API.
-- Enriches each user with a `__teams` array built from `sys_user_grmember`.
+- Enriches each user with a `__groups` array built from `sys_user_grmember`.
 - Sends the raw enriched user data to a Port webhook for flexible JQ-based entity mapping.
 - Can be deployed via:
   - GitHub Actions for automated periodic sync.
@@ -37,19 +37,16 @@ To get your Port credentials, go to your Port application, click on your profile
 
 #### 2. Create the blueprint
 
-Create the following blueprint in Port before syncing:
+Create a blueprint in Port to receive the user data. Below is an example - customize it to fit your needs:
 
 <details>
-<summary><b>servicenowUser</b></summary>
+<summary><b>servicenowUser (example)</b></summary>
 
 ```json
 {
   "identifier": "servicenowUser",
   "title": "ServiceNow User",
   "icon": "User",
-  "ownership": {
-    "type": "Direct"
-  },
   "schema": {
     "properties": {
       "email": {
@@ -91,14 +88,14 @@ Create the following blueprint in Port before syncing:
 
 </details>
 
-The `servicenowUser` blueprint has `ownership.type: Direct`, which enables the `team` meta-property on its entities.
+If you want to use ServiceNow groups as Port teams, add `"ownership": {"type": "Direct"}` to the blueprint.
 
 #### 3. Create the webhook
 
 ![Create webhook](/images/create-webhook-e8a20552115f994c03412cbb90cd3d1b.png)
 
 1. Navigate to **Data Sources** in Port and click **+ Data Source**.
-2. Select **Webhook** and give it a name (e.g., "ServiceNow Team Sync").
+2. Select **Webhook** and give it a name (e.g., "ServiceNow User Group Sync").
 3. Copy the **Webhook URL** - this is your `PORT_WEBHOOK_INGEST_URL`.
 
 #### 4. Add test event
@@ -118,7 +115,7 @@ In the webhook's **Test Event** section, paste the following sample payload. Thi
     "title": {"value": "Programmer", "display_value": "Programmer"},
     "department": {"value": "221f3db5c6112284009f4becd3039cc9", "display_value": "Development"},
     "active": {"value": "true", "display_value": "true"},
-    "__teams": [
+    "__groups": [
       {"value": "a715cd759f2002002920bde8132e7018", "display_value": "Network"},
       {"value": "287ebd7da9fe198100f92cc8d1d2154e", "display_value": "Hardware"}
     ]
@@ -129,25 +126,17 @@ In the webhook's **Test Event** section, paste the following sample payload. Thi
 
 #### 5. Configure the mapping
 
-In the webhook's **Mapping** tab, add the following configuration. This tells Port how to transform the raw ServiceNow user records into entities.
+In the webhook's **Mapping** tab, add a mapping configuration. The script sends one enriched `sys_user` record per request with a `__groups` array containing the user's group memberships.
 
-The script sends one enriched `sys_user` record per request. Each field is a `{"value": ..., "display_value": ...}` object (because the script fetches with `sysparm_display_value=all`).
+Below is an example mapping. Customize it based on how you want to use the group data:
 
 ```json
 [
-  {
-    "blueprint": "_team",
-    "entity": {
-      "identifier": ".body.__teams[].display_value | gsub(\" \"; \"_\")",
-      "title": ".body.__teams[].display_value"
-    }
-  },
   {
     "blueprint": "servicenowUser",
     "entity": {
       "identifier": ".body.sys_id.value",
       "title": ".body.name.display_value",
-      "team": "[.body.__teams[].display_value | gsub(\" \"; \"_\")]",
       "properties": {
         "email": ".body.email.display_value",
         "userName": ".body.user_name.display_value",
@@ -162,14 +151,15 @@ The script sends one enriched `sys_user` record per request. Each field is a `{"
 ]
 ```
 
-**Note:** Each webhook call creates `_team` entities from the user's `__teams` array and a `servicenowUser` entity. Port deduplicates `_team` entities automatically - if multiple users share the same team, it is only created once.
+The `__groups` array is available at `.body.__groups` in the mapping. Each entry is a `{"value": "<sys_id>", "display_value": "<group_name>"}` object. How you use it is up to you:
+
+- **As Port teams:** Add `"ownership": {"type": "Direct"}` to the blueprint, then add `"team": "[.body.__groups[].display_value | gsub(\" \"; \"_\")]"` to the entity mapping.
+- **As a string property:** Add a `groups` string property to the blueprint, then map `"groups": "[.body.__groups[].display_value] | join(\", \")"`.
+- **As a relation:** Create a separate group blueprint and map the relation.
 
 #### 6. Test the mapping
 
-Click **Test Mapping** in Port to verify the configuration. You should see:
-
-- `_team` entities for "Network" and "Hardware"
-- A `servicenowUser` entity for "Fred Luddy" with `team: ["Network", "Hardware"]`
+Click **Test Mapping** in Port to verify the configuration produces the expected entity.
 
 ## Installation
 
@@ -230,26 +220,17 @@ The integration follows these steps:
 
 1. **Sanity check** - verifies connectivity to the ServiceNow instance.
 2. **Membership fetch** - paginates through `sys_user_grmember` to build an in-memory lookup of `user_sys_id -> [group objects]`.
-3. **User sync** - fetches all `sys_user` records, attaches `__teams` from the membership lookup, and sends each enriched record to the webhook. Port's mapping creates `_team` and `servicenowUser` entities from the same payload.
+3. **User sync** - fetches all `sys_user` records, attaches `__groups` from the membership lookup, and sends each enriched record to the webhook.
 
 ### Data flow
 
 ```
-ServiceNow                        Script                              Port
------------                        ------                              ----
-sys_user_grmember  ------>  membership lookup (in-memory)
-sys_user  ------------------->  enrich with __teams  ------>  _team entities (from __teams)
-                                POST raw user data            servicenowUser (with team)
+ServiceNow                        Script                           Port
+-----------                        ------                           ----
+sys_user_grmember  ------>  group lookup (in-memory)
+sys_user  ------------------->  enrich with __groups  ------>  entities (per your mapping)
+                                POST raw user data
 ```
-
-### Customizing the mapping
-
-The mapping configuration above is a starting point. You can customize it in Port's webhook UI to:
-
-- Add more properties from the raw ServiceNow data (see [available fields](#available-fields))
-- Change identifier formats
-- Add relations between blueprints
-- Filter records (e.g., only active users)
 
 ### Available fields
 
@@ -274,15 +255,12 @@ The script fetches only whitelisted fields from `sys_user` (via `sysparm_fields`
 | `roles` | Assigned roles |
 | `last_login_time` | Last login timestamp |
 | `sys_created_on` | Record creation date |
-| `__teams` | Array of group objects (added by enrichment) |
+| `__groups` | Array of group objects (added by enrichment) |
 
 ## Troubleshooting
 
 **Instance hibernating**
 - ServiceNow dev instances hibernate after inactivity. The script detects this and shows a clear error. Wake the instance at [developer.servicenow.com](https://developer.servicenow.com).
 
-**Some teams not created**
-- Group names with special characters (`>`, `$`, etc.) may cause issues with Port identifiers. Adjust the `gsub` in the mapping to strip additional characters if needed.
-
-**Users without teams**
-- Users with no `sys_user_grmember` records get `__teams: []`. The mapping produces an empty `team` array, which is valid.
+**Users without groups**
+- Users with no `sys_user_grmember` records get `__groups: []`. This is valid - the mapping can handle empty arrays.

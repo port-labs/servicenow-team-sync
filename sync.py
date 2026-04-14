@@ -31,7 +31,7 @@ async def _build_membership_lookup(snow: ServiceNowClient) -> dict[str, list[dic
             if not user_field or not group_field:
                 continue
             user_id = user_field.get("value", "")
-            if not user_id or not group_field.get("display_value"):
+            if not user_id:
                 continue
             lookup.setdefault(user_id, []).append(group_field)
 
@@ -40,11 +40,11 @@ async def _build_membership_lookup(snow: ServiceNowClient) -> dict[str, list[dic
 
 
 def _enrich_users(users: list[dict], memberships_by_user: dict[str, list[dict]]) -> None:
-    """Attach __teams to each user record in place."""
+    """Attach __groups (from sys_user_grmember) to each user record in place."""
     for user in users:
         sys_id = user["sys_id"]
         user_id = sys_id["value"] if isinstance(sys_id, dict) else sys_id
-        user["__teams"] = memberships_by_user.get(user_id, [])
+        user["__groups"] = memberships_by_user.get(user_id, [])
 
 
 async def sync(
