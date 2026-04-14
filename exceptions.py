@@ -8,7 +8,3 @@ class ServiceNowConnectionError(ServiceNowSyncError):
 
 class RecordLimitExceededError(ServiceNowSyncError):
     """Raised when the number of fetched records exceeds the safety limit."""
-
-
-class RetryExhaustedError(ServiceNowSyncError):
-    """Raised when all retry attempts have been exhausted."""

@@ -8,7 +8,6 @@ from loguru import logger
 from clients.consts import RETRYABLE_STATUS_CODES, MAX_RETRIES, get_retry_delay
 
 CONCURRENT_REQUESTS = 15
-WEBHOOK_BATCH_SIZE = 50
 
 
 class PortWebhookClient:
@@ -28,9 +27,8 @@ class PortWebhookClient:
     async def _post_with_retry(self, payload: dict) -> bool:
         """POST a single record to Port's webhook ingest URL with retry.
 
-        Respects the Retry-After header when present. On the final attempt,
-        transient errors fall through to the >= 400 check and are logged
-        as warnings rather than retried.
+        On the final attempt, transient errors fall through to the >= 400
+        check and are logged as warnings rather than retried.
         """
         for attempt in range(MAX_RETRIES):
             response = await self.client.post(self.webhook_url, json=payload)
@@ -53,8 +51,8 @@ class PortWebhookClient:
 
         return False
 
-    async def _send_batch(self, records: list[dict]) -> tuple[int, int]:
-        """Send a batch of records concurrently. Returns (succeeded, failed)."""
+    async def send_records(self, records: list[dict]) -> tuple[int, int]:
+        """Send records to webhook concurrently. Returns (succeeded, failed)."""
         semaphore = asyncio.Semaphore(CONCURRENT_REQUESTS)
 
         async def _send(record: dict) -> bool:
@@ -65,21 +63,3 @@ class PortWebhookClient:
         succeeded = sum(results)
         failed = len(results) - succeeded
         return succeeded, failed
-
-    async def send_records(self, records: list[dict]) -> tuple[int, int]:
-        """Send records to webhook in batches. Returns total (succeeded, failed)."""
-        total_ok = 0
-        total_fail = 0
-
-        for i in range(0, len(records), WEBHOOK_BATCH_SIZE):
-            batch = records[i:i + WEBHOOK_BATCH_SIZE]
-            ok, fail = await self._send_batch(batch)
-            total_ok += ok
-            total_fail += fail
-            logger.info(
-                f"Batch {i // WEBHOOK_BATCH_SIZE + 1}: "
-                f"{ok} succeeded, {fail} failed "
-                f"({total_ok + total_fail}/{len(records)} total)"
-            )
-
-        return total_ok, total_fail

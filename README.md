@@ -103,7 +103,7 @@ The `servicenowUser` blueprint has `ownership.type: Direct`, which enables the `
 
 #### 4. Add test event
 
-In the webhook's **Test Event** section, paste the following sample payload. This represents an enriched user record as sent by the script:
+In the webhook's **Test Event** section, paste the following sample payload. This represents a single enriched user record as sent by the script:
 
 ```json
 {
@@ -131,7 +131,7 @@ In the webhook's **Test Event** section, paste the following sample payload. Thi
 
 In the webhook's **Mapping** tab, add the following configuration. This tells Port how to transform the raw ServiceNow user records into entities.
 
-The script sends the raw `sys_user` record with an added `__teams` array containing the user's group memberships. Each field is a `{"value": ..., "display_value": ...}` object (because the script fetches with `sysparm_display_value=all`).
+The script sends one enriched `sys_user` record per request. Each field is a `{"value": ..., "display_value": ...}` object (because the script fetches with `sysparm_display_value=all`).
 
 ```json
 [
@@ -162,13 +162,13 @@ The script sends the raw `sys_user` record with an added `__teams` array contain
 ]
 ```
 
-**Note:** The `_team` mapping creates team entities from each user's `__teams` array. Port deduplicates teams automatically - if multiple users share the same team, it is only created once. The `_team` identifier uses `gsub(" "; "_")` to replace spaces with underscores, matching the `team` field on the user mapping.
+**Note:** Each webhook call creates `_team` entities from the user's `__teams` array and a `servicenowUser` entity. Port deduplicates `_team` entities automatically - if multiple users share the same team, it is only created once.
 
 #### 6. Test the mapping
 
 Click **Test Mapping** in Port to verify the configuration. You should see:
 
-- A `_team` entity for each group in `__teams` (e.g., "Network" and "Hardware")
+- `_team` entities for "Network" and "Hardware"
 - A `servicenowUser` entity for "Fred Luddy" with `team: ["Network", "Hardware"]`
 
 ## Installation

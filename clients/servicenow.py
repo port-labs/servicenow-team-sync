@@ -10,7 +10,6 @@ from clients.consts import RETRYABLE_STATUS_CODES, MAX_RETRIES, get_retry_delay
 from exceptions import (
     ServiceNowConnectionError,
     RecordLimitExceededError,
-    RetryExhaustedError,
 )
 
 PAGE_SIZE = 100
@@ -39,25 +38,26 @@ class ServiceNowClient:
     ) -> httpx.Response:
         """GET with retry on transient failures.
 
-        Respects the Retry-After header when present.
+        Respects the Retry-After header when present. On the final attempt,
+        transient errors are not retried - the response is returned as-is
+        for the caller to handle via raise_for_status().
         """
+        last_response = None
         for attempt in range(MAX_RETRIES):
-            response = await self.client.get(url, params=params)
+            last_response = await self.client.get(url, params=params)
 
-            if response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES - 1:
-                delay = get_retry_delay(attempt, response.headers.get("Retry-After"))
+            if last_response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES - 1:
+                delay = get_retry_delay(attempt, last_response.headers.get("Retry-After"))
                 logger.warning(
-                    f"Got {response.status_code}, retrying in {delay}s "
+                    f"Got {last_response.status_code}, retrying in {delay}s "
                     f"(attempt {attempt + 1}/{MAX_RETRIES})"
                 )
                 await asyncio.sleep(delay)
                 continue
 
-            return response
+            return last_response
 
-        raise RetryExhaustedError(
-            f"All {MAX_RETRIES} retry attempts exhausted for {url}"
-        )
+        return last_response
 
     async def sanity_check(self) -> None:
         response = await self._get_with_retry(
