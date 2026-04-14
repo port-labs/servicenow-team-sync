@@ -31,8 +31,8 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from loguru import logger
-from sync import _enrich_users, _send_records
-import httpx
+from sync import _enrich_users
+from clients import PortWebhookClient
 
 
 FIRST_NAMES = ["James", "Mary", "John", "Patricia", "Robert", "Jennifer", "Michael",
@@ -192,8 +192,8 @@ async def run_stress_test(args: argparse.Namespace) -> None:
     logger.info(f"Sending {len(users)} records to {webhook_url}...")
     t0 = time.monotonic()
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
-        ok, fail = await _send_records(client, webhook_url, users)
+    async with PortWebhookClient(webhook_url) as port:
+        ok, fail = await port.send_records(users)
 
     send_time = time.monotonic() - t0
     rps = len(users) / send_time if send_time > 0 else 0

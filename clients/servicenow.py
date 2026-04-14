@@ -6,9 +6,14 @@ from collections.abc import AsyncIterator
 import httpx
 from loguru import logger
 
+from clients.consts import RETRYABLE_STATUS_CODES, MAX_RETRIES, get_retry_delay
+from exceptions import (
+    ServiceNowConnectionError,
+    RecordLimitExceededError,
+    RetryExhaustedError,
+)
+
 PAGE_SIZE = 100
-MAX_RETRIES = 3
-RETRY_BACKOFF_BASE = 5.0
 MAX_RECORDS = 500_000
 
 
@@ -32,16 +37,15 @@ class ServiceNowClient:
     async def _get_with_retry(
         self, url: str, params: dict | None = None
     ) -> httpx.Response:
-        """GET with retry on transient failures (429, 5xx).
+        """GET with retry on transient failures.
 
         Respects the Retry-After header when present.
         """
         for attempt in range(MAX_RETRIES):
             response = await self.client.get(url, params=params)
 
-            if response.status_code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES - 1:
-                retry_after = response.headers.get("Retry-After")
-                delay = float(retry_after) if retry_after else RETRY_BACKOFF_BASE ** (attempt + 1)
+            if response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES - 1:
+                delay = get_retry_delay(attempt, response.headers.get("Retry-After"))
                 logger.warning(
                     f"Got {response.status_code}, retrying in {delay}s "
                     f"(attempt {attempt + 1}/{MAX_RETRIES})"
@@ -51,7 +55,9 @@ class ServiceNowClient:
 
             return response
 
-        raise RuntimeError("Unreachable: MAX_RETRIES must be >= 1")
+        raise RetryExhaustedError(
+            f"All {MAX_RETRIES} retry attempts exhausted for {url}"
+        )
 
     async def sanity_check(self) -> None:
         response = await self._get_with_retry(
@@ -60,11 +66,16 @@ class ServiceNowClient:
         response.raise_for_status()
         content_type = response.headers.get("content-type", "")
         if "application/json" not in content_type:
-            raise RuntimeError(
+            raise ServiceNowConnectionError(
                 f"ServiceNow returned non-JSON response ({content_type}). "
                 "The instance may be hibernating - wake it at developer.servicenow.com"
             )
         users = response.json()["result"]
+        if not users:
+            raise ServiceNowConnectionError(
+                "ServiceNow returned an empty result. "
+                "The configured user may not have permission to read sys_user."
+            )
         logger.info(
             f"Sanity check passed - sample user: {users[0].get('first_name', 'N/A')}"
         )
@@ -74,7 +85,7 @@ class ServiceNowClient:
     ) -> AsyncIterator[list[dict]]:
         """Yield pages of records from a ServiceNow table.
 
-        Raises RuntimeError if total records exceed MAX_RECORDS.
+        Raises RecordLimitExceededError if total records exceed MAX_RECORDS.
         """
         request_params: dict | None = {
             "sysparm_limit": PAGE_SIZE,
@@ -90,7 +101,7 @@ class ServiceNowClient:
             total += len(records)
 
             if total > MAX_RECORDS:
-                raise RuntimeError(
+                raise RecordLimitExceededError(
                     f"Record count for {table} exceeded safety limit of {MAX_RECORDS:,}. "
                     "Aborting to prevent unbounded memory usage."
                 )
