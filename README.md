@@ -151,11 +151,127 @@ Below is an example mapping. Customize it based on how you want to use the group
 ]
 ```
 
-The `__groups` array is available at `.body.__groups` in the mapping. Each entry is a `{"value": "<sys_id>", "display_value": "<group_name>"}` object. How you use it is up to you:
+The `__groups` array is available at `.body.__groups` in the mapping. Each entry is a `{"value": "<sys_id>", "display_value": "<group_name>"}` object. How you use it depends on your use case:
 
-- **As Port teams:** Add `"ownership": {"type": "Direct"}` to the blueprint, then add `"team": "[.body.__groups[].display_value | gsub(\" \"; \"_\")]"` to the entity mapping.
-- **As a string property:** Add a `groups` string property to the blueprint, then map `"groups": "[.body.__groups[].display_value] | join(\", \")"`.
-- **As a relation:** Create a separate group blueprint and map the relation.
+<details>
+<summary><b>Option A: Map groups as Port teams</b></summary>
+
+This maps ServiceNow groups to Port's built-in team ownership system. Users will appear as members of their ServiceNow groups in Port's team views.
+
+**Prerequisites:**
+- Add `"ownership": {"type": "Direct"}` to your `servicenowUser` blueprint
+- `_team` entities will be created automatically from the group data
+
+**Mapping:**
+
+```json
+[
+  {
+    "blueprint": "_team",
+    "entity": {
+      "identifier": ".body.__groups[].display_value | gsub(\" \"; \"_\")",
+      "title": ".body.__groups[].display_value"
+    }
+  },
+  {
+    "blueprint": "servicenowUser",
+    "entity": {
+      "identifier": ".body.sys_id.value",
+      "title": ".body.name.display_value",
+      "team": "[.body.__groups[].display_value | gsub(\" \"; \"_\")]",
+      "properties": {
+        "email": ".body.email.display_value",
+        "userName": ".body.user_name.display_value",
+        "firstName": ".body.first_name.display_value",
+        "lastName": ".body.last_name.display_value",
+        "title": ".body.title.display_value",
+        "department": ".body.department.display_value",
+        "active": ".body.active.value | if . == \"true\" then true else false end"
+      }
+    }
+  }
+]
+```
+
+</details>
+
+<details>
+<summary><b>Option B: Map groups as a string property</b></summary>
+
+This stores group names as a comma-separated string on the user entity.
+
+**Prerequisites:**
+- Add a `groups` property of type `string` to your blueprint
+
+**Mapping:**
+
+```json
+[
+  {
+    "blueprint": "servicenowUser",
+    "entity": {
+      "identifier": ".body.sys_id.value",
+      "title": ".body.name.display_value",
+      "properties": {
+        "email": ".body.email.display_value",
+        "userName": ".body.user_name.display_value",
+        "firstName": ".body.first_name.display_value",
+        "lastName": ".body.last_name.display_value",
+        "title": ".body.title.display_value",
+        "department": ".body.department.display_value",
+        "active": ".body.active.value | if . == \"true\" then true else false end",
+        "groups": "[.body.__groups[].display_value] | join(\", \")"
+      }
+    }
+  }
+]
+```
+
+</details>
+
+<details>
+<summary><b>Option C: Map groups as a relation</b></summary>
+
+This creates separate group entities and links users to them via a relation for full catalog navigation.
+
+**Prerequisites:**
+- Create a `servicenowGroup` blueprint
+- Add a `groups` relation (many: true, target: `servicenowGroup`) to your `servicenowUser` blueprint
+
+**Mapping:**
+
+```json
+[
+  {
+    "blueprint": "servicenowGroup",
+    "entity": {
+      "identifier": ".body.__groups[].value",
+      "title": ".body.__groups[].display_value"
+    }
+  },
+  {
+    "blueprint": "servicenowUser",
+    "entity": {
+      "identifier": ".body.sys_id.value",
+      "title": ".body.name.display_value",
+      "relations": {
+        "groups": "[.body.__groups[].value]"
+      },
+      "properties": {
+        "email": ".body.email.display_value",
+        "userName": ".body.user_name.display_value",
+        "firstName": ".body.first_name.display_value",
+        "lastName": ".body.last_name.display_value",
+        "title": ".body.title.display_value",
+        "department": ".body.department.display_value",
+        "active": ".body.active.value | if . == \"true\" then true else false end"
+      }
+    }
+  }
+]
+```
+
+</details>
 
 #### 6. Test the mapping
 
