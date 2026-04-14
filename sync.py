@@ -7,6 +7,13 @@ from loguru import logger
 
 from clients import ServiceNowClient
 
+USER_FIELDS = ",".join([
+    "sys_id", "name", "first_name", "last_name", "email", "user_name",
+    "title", "department", "company", "manager", "location", "phone",
+    "mobile_phone", "active", "vip", "roles", "cost_center",
+    "employee_number", "last_login_time", "sys_created_on", "sys_updated_on",
+])
+
 MAX_RETRIES = 3
 RETRY_BACKOFF_BASE = 5.0
 CONCURRENT_REQUESTS = 15
@@ -108,7 +115,7 @@ async def _build_membership_lookup(snow: ServiceNowClient) -> dict[str, list[dic
             if not user_field or not group_field:
                 continue
             user_id = user_field.get("value", "")
-            if not user_id:
+            if not user_id or not group_field.get("display_value"):
                 continue
             lookup.setdefault(user_id, []).append(group_field)
 
@@ -117,7 +124,8 @@ async def _build_membership_lookup(snow: ServiceNowClient) -> dict[str, list[dic
 
 
 def _enrich_users(users: list[dict], memberships_by_user: dict[str, list[dict]]) -> None:
-    """Attach __teams to each user record in place."""
+    """Attach __teams to each user record in place.
+"""
     for user in users:
         sys_id = user["sys_id"]
         user_id = sys_id["value"] if isinstance(sys_id, dict) else sys_id
@@ -149,6 +157,7 @@ async def sync(
             params={
                 "sysparm_display_value": "all",
                 "sysparm_exclude_reference_link": "false",
+                "sysparm_fields": USER_FIELDS,
             },
         ):
             _enrich_users(page, memberships_by_user)

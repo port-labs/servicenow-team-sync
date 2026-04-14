@@ -54,8 +54,7 @@ Create the following blueprint in Port before syncing:
     "properties": {
       "email": {
         "title": "Email",
-        "type": "string",
-        "format": "email"
+        "type": "string"
       },
       "userName": {
         "title": "Username",
@@ -254,7 +253,7 @@ The mapping configuration above is a starting point. You can customize it in Por
 
 ### Available fields
 
-The script sends the full raw `sys_user` record with `sysparm_display_value=all`, so each field is a `{"value": ..., "display_value": ...}` object. Key fields:
+The script fetches only whitelisted fields from `sys_user` (via `sysparm_fields`) to avoid leaking sensitive data like passwords. Each field is a `{"value": ..., "display_value": ...}` object. Available fields:
 
 | Field | Description |
 |---|---|
