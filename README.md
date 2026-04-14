@@ -168,6 +168,7 @@ This maps ServiceNow groups to Port's built-in team ownership system. Users will
 [
   {
     "blueprint": "_team",
+    "filter": ".body.__groups | length > 0",
     "entity": {
       "identifier": ".body.__groups[].display_value | gsub(\" \"; \"_\")",
       "title": ".body.__groups[].display_value"
@@ -244,6 +245,7 @@ This creates separate group entities and links users to them via a relation for 
 [
   {
     "blueprint": "servicenowGroup",
+    "filter": ".body.__groups | length > 0",
     "entity": {
       "identifier": ".body.__groups[].value",
       "title": ".body.__groups[].display_value"
@@ -265,6 +267,49 @@ This creates separate group entities and links users to them via a relation for 
         "title": ".body.title.display_value",
         "department": ".body.department.display_value",
         "active": ".body.active.value | if . == \"true\" then true else false end"
+      }
+    }
+  }
+]
+```
+
+</details>
+
+<details>
+<summary><b>Option D: Map groups as an array property</b></summary>
+
+This stores group names as an array of strings on the user entity.
+
+**Prerequisites:**
+- Add a `groups` property to your blueprint:
+```json
+"groups": {
+  "title": "Groups",
+  "type": "array",
+  "items": {
+    "type": "string"
+  }
+}
+```
+
+**Mapping:**
+
+```json
+[
+  {
+    "blueprint": "servicenowUser",
+    "entity": {
+      "identifier": ".body.sys_id.value",
+      "title": ".body.name.display_value",
+      "properties": {
+        "email": ".body.email.display_value",
+        "userName": ".body.user_name.display_value",
+        "firstName": ".body.first_name.display_value",
+        "lastName": ".body.last_name.display_value",
+        "title": ".body.title.display_value",
+        "department": ".body.department.display_value",
+        "active": ".body.active.value | if . == \"true\" then true else false end",
+        "groups": "[.body.__groups[].display_value]"
       }
     }
   }
