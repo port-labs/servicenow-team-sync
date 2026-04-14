@@ -1,5 +1,5 @@
 class ServiceNowSyncError(Exception):
-    """Base exception for the ServiceNow team sync script."""
+    """Base exception for the ServiceNow user group sync script."""
 
 
 class ServiceNowConnectionError(ServiceNowSyncError):

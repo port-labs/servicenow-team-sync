@@ -1,5 +1,5 @@
 """
-Sync ServiceNow users and team memberships to Port.
+Sync ServiceNow users and group memberships to Port.
 
 Fetches users from ServiceNow, enriches them with group memberships
 from sys_user_grmember, and sends the raw data to a Port webhook
@@ -46,7 +46,7 @@ def main() -> None:
     logger.remove()
     logger.add(sys.stderr, level=log_level)
 
-    logger.info("Starting ServiceNow team sync")
+    logger.info("Starting ServiceNow user group sync")
     failures = asyncio.run(
         sync(
             servicenow_url=servicenow_url,

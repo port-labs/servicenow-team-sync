@@ -53,7 +53,7 @@ async def sync(
         servicenow_password: str,
         webhook_url: str,
 ) -> int:
-    """Fetch ServiceNow users, enrich with team memberships, send to Port webhook."""
+    """Fetch ServiceNow users, enrich with group memberships, send to Port webhook."""
     async with (
         ServiceNowClient(servicenow_url, servicenow_username, servicenow_password) as snow,
         PortWebhookClient(webhook_url) as port,

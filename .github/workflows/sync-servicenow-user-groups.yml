@@ -1,4 +1,4 @@
-name: "Sync ServiceNow users and teams to Port"
+name: "Sync ServiceNow users and groups to Port"
 
 on:
   schedule:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   sync:
-    name: Sync ServiceNow teams
+    name: Sync ServiceNow user groups
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

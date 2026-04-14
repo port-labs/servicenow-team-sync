@@ -289,7 +289,7 @@ Click **Test Mapping** in Port to verify the configuration produces the expected
    - `SERVICENOW_PASSWORD`
    - `PORT_WEBHOOK_INGEST_URL`
 
-3. The included workflow (`.github/workflows/sync-servicenow-teams.yml`) runs automatically every 2 hours. You can also trigger it manually from the **Actions** tab.
+3. The included workflow (`.github/workflows/sync-servicenow-user-groups.yml`) runs automatically every 2 hours. You can also trigger it manually from the **Actions** tab.
 
    To change the sync frequency, edit the cron expression:
 
